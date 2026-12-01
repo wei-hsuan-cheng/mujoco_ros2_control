@@ -26,6 +26,7 @@
 #include <memory>
 #include <utility>
 #include <optional>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -68,7 +69,15 @@ public:
     double position;
     double velocity;
     double effort;
+    // Effort applied over the physics steps since the last read(), accumulated in post_step(): the
+    // reported effort is their mean, the torque the plant integrated over the controller period.
+    double effort_sum{0.0};
+    int effort_steps{0};
     double position_command;
+    // position_command_interpolation: the position PID's setpoint ramps from the previous
+    // controller tick's command (from) to the latest one (to) over the physics steps of a tick.
+    double position_command_from{std::numeric_limits<double>::quiet_NaN()};
+    double position_command_to{std::numeric_limits<double>::quiet_NaN()};
     double velocity_command;
     double effort_command;
     double min_position_command;
@@ -190,6 +199,16 @@ private:
   mjModel *mj_model_;
   mjData *mj_data_;
   bool use_actuator_effort_command_{false};
+  // Hardware parameter position_command_interpolation (default false). The controllers run once
+  // per controller period and the position PID once per physics step; with several physics steps
+  // per period a stepped setpoint gives the PID's derivative a kick at every tick and the joint
+  // dithers within the period (which, among others, cancels its dry friction). When true, the
+  // setpoint is interpolated linearly across the period, as a drive interpolates CSP setpoints:
+  // smooth motion, one controller period of setpoint latency.
+  bool interpolate_position_command_{false};
+  bool new_tick_{false};
+  int steps_since_tick_{0};
+  int steps_per_tick_{1};
 
   // Plant-side delays (set_delays): snapshots of what read() reports and of the commands write() applies, by sim time.
   using Snapshots = std::deque<std::pair<double, std::vector<double>>>;

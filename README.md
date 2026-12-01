@@ -69,6 +69,29 @@ See the [MuJoCo source](https://github.com/google-deepmind/mujoco/blob/3.3.2/src
 With Python MuJoCo and NumPy installed, run `python3 -m unittest discover -s mujoco_ros2_control/tests -v` from this repository.
 
 
+### Position PID Between Controller Ticks
+
+The position PID (`position_pid` command interface) runs every physics step, the controllers once per controller
+period, so with a physics step shorter than the period (e.g. 0.2 ms physics, 1 kHz controllers) the PID sees several
+steps per command.
+
+- **Reported effort**: the joint `effort` state is the mean of the generalized force applied over the physics steps
+  since the previous read, i.e. the torque the plant integrated over the period. The force of the last step alone
+  aliases: a stepped setpoint gives the PID's derivative a kick at each tick and -kd*qvel on the steps between.
+- **Setpoint interpolation** (hardware parameter `position_command_interpolation`, default `false`): when `true`, the
+  setpoint ramps linearly from the previous tick's command to the latest one across the period, as a drive interpolates
+  CSP setpoints, at the cost of one controller period of setpoint latency. Without it the per-tick derivative kick makes
+  a light joint dither within the period, which also cancels its dry friction (`frictionloss`): the plant then does
+  not show the friction it is given, which matters for anything that identifies or compensates it.
+
+```xml
+<hardware>
+  <plugin>mujoco_ros2_control/MujocoSystem</plugin>
+  <param name="position_command_interpolation">true</param>
+</hardware>
+```
+
+
 ### Plant Modeling Errors
 
 For controller robustness studies, the node can perturb the simulated robot without any extra model files: it loads the

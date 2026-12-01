@@ -110,6 +110,15 @@ const std::vector<double> &delayed(
 hardware_interface::return_type MujocoSystem::read(
   const rclcpp::Time & /* time */, const rclcpp::Duration & /* period */)
 {
+  // read() runs once per controller tick, write() once per physics step: the writes since the
+  // previous read are the physics steps of one controller period.
+  if (steps_since_tick_ > 0)
+  {
+    steps_per_tick_ = steps_since_tick_;
+  }
+  steps_since_tick_ = 0;
+  new_tick_ = true;
+
   // Joint states
   for (auto &joint_state : joint_states_)
   {
@@ -118,8 +127,21 @@ hardware_interface::return_type MujocoSystem::read(
     // Report the total generalized effort applied at this DOF. For actuator-backed
     // joints this includes MuJoCo motor output; qfrc_applied remains available for
     // direct generalized forces such as external plugins.
-    joint_state.effort = mj_data_->qfrc_actuator[joint_state.mj_vel_adr] +
-      mj_data_->qfrc_applied[joint_state.mj_vel_adr];
+    // With several physics steps per controller period, the servo (write()) runs every
+    // step, so the last step's force alone aliases (a position PID's derivative kick on
+    // each new command, then -kd*qvel on the other steps): report the mean over the
+    // steps since the previous read, the effort the plant integrated over the period.
+    if (joint_state.effort_steps > 0)
+    {
+      joint_state.effort = joint_state.effort_sum / joint_state.effort_steps;
+    }
+    else
+    {
+      joint_state.effort = mj_data_->qfrc_actuator[joint_state.mj_vel_adr] +
+        mj_data_->qfrc_applied[joint_state.mj_vel_adr];
+    }
+    joint_state.effort_sum = 0.0;
+    joint_state.effort_steps = 0;
   }
 
   // IMU Sensor data
@@ -219,6 +241,25 @@ hardware_interface::return_type MujocoSystem::write(
   {
     actuation_snapshots_.clear();
   }
+  // Position PID setpoint interpolation (position_command_interpolation): at a tick the latest
+  // command becomes the target and the previous target the start of the ramp.
+  double alpha = 1.0;
+  if (interpolate_position_command_)
+  {
+    if (new_tick_)
+    {
+      for (auto &joint_state : joint_states_)
+      {
+        joint_state.position_command_from = std::isfinite(joint_state.position_command_to)
+          ? joint_state.position_command_to : joint_state.position_command;
+        joint_state.position_command_to = joint_state.position_command;
+      }
+      new_tick_ = false;
+    }
+    alpha = std::min(1.0, (steps_since_tick_ + 1.0) / std::max(1, steps_per_tick_));
+  }
+  ++steps_since_tick_;
+
   // Joint states
   for (auto &joint_state : joint_states_)
   {
@@ -248,7 +289,14 @@ hardware_interface::return_type MujocoSystem::write(
     {
       if (joint_state.is_pid_enabled)
       {
-        double error = joint_state.position_command - mj_data_->qpos[joint_state.mj_pos_adr];
+        double setpoint = joint_state.position_command;
+        if (interpolate_position_command_ && std::isfinite(joint_state.position_command_from) &&
+            std::isfinite(joint_state.position_command_to))
+        {
+          setpoint = joint_state.position_command_from +
+            alpha * (joint_state.position_command_to - joint_state.position_command_from);
+        }
+        double error = setpoint - mj_data_->qpos[joint_state.mj_pos_adr];
         double tau = joint_state.position_pid.computeCommand(
           error, joint_state.pid_uses_physics_dt ? std::llround(mj_model_->opt.timestep * 1e9)
                                                  : period.nanoseconds());
@@ -426,6 +474,14 @@ bool MujocoSystem::init_sim(
   RCLCPP_INFO(
     logger_, "Effort command mode: %s",
     use_actuator_effort_command_ ? "mujoco actuator ctrl" : "direct qfrc_applied");
+
+  const auto interpolation_it =
+    hardware_info.hardware_parameters.find("position_command_interpolation");
+  interpolate_position_command_ = interpolation_it != hardware_info.hardware_parameters.end() &&
+    lower_copy(interpolation_it->second) == "true";
+  RCLCPP_INFO(
+    logger_, "Position PID setpoint: %s",
+    interpolate_position_command_ ? "interpolated across each controller period" : "stepped per controller tick");
 
   // Optional spawn height of the floating base, so a non-standing initial pose
   // (e.g. a crouch) can start with its feet on the floor rather than dropping
@@ -1125,7 +1181,18 @@ bool MujocoSystem::register_contact_wrench(const hardware_interface::ComponentIn
   return true;
 }
 
-void MujocoSystem::post_step() { update_contact_wrench_data(); }
+void MujocoSystem::post_step()
+{
+  // The force each physics step integrated (qfrc_actuator is computed in mj_step2, qfrc_applied was
+  // set by write() before it), so read() can report the mean over the controller period.
+  for (auto &joint_state : joint_states_)
+  {
+    joint_state.effort_sum += mj_data_->qfrc_actuator[joint_state.mj_vel_adr] +
+      mj_data_->qfrc_applied[joint_state.mj_vel_adr];
+    ++joint_state.effort_steps;
+  }
+  update_contact_wrench_data();
+}
 
 void MujocoSystem::update_contact_wrench_data()
 {
