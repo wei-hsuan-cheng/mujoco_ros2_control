@@ -25,9 +25,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <fstream>
 #include <functional>
 #include <sstream>
 #include <utility>
+
+#include <unistd.h>
 
 #include "mujoco_ros2_control/mujoco_ros2_control.hpp"
 #include "rcl/arguments.h"
@@ -71,6 +75,7 @@ MujocoRos2Control::MujocoRos2Control(
 MujocoRos2Control::~MujocoRos2Control()
 {
   stop_cm_thread_ = true;
+  for (const auto &path : controller_param_file_copies_) std::remove(path.c_str());
   // remove_node throws if the node is no longer associated with the executor, and a
   // destructor that throws while another exception is unwinding terminates the
   // process (std::terminate) instead of shutting down.
@@ -234,9 +239,30 @@ void MujocoRos2Control::init()
       const auto allocator = rcl_get_default_allocator();
       for (int i = 0; i < param_file_count; ++i)
       {
-        arguments.push_back("--params-file");
-        arguments.push_back(param_files[i]);
+        std::string path = param_files[i];
         allocator.deallocate(param_files[i], allocator.state);
+        // The controller manager drops every argument of its node options that contains "__ns" or
+        // "__node" (taken for a namespace or node-name remap) when it builds a controller's arguments.
+        // Launch names its parameter files /tmp/launch_params_<random>, which can contain "__ns":
+        // pass such a file on as a copy whose name cannot.
+        if (path.find("__ns") != std::string::npos || path.find("__node") != std::string::npos)
+        {
+          char name[] = "/tmp/mujoco_ros2_control_params_XXXXXX";
+          const int fd = mkstemp(name);
+          if (fd < 0)
+          {
+            RCLCPP_ERROR(node_->get_logger(), "Could not copy parameter file %s for the controllers", path.c_str());
+            continue;
+          }
+          close(fd);
+          std::ifstream src(path, std::ios::binary);
+          std::ofstream dst(name, std::ios::binary | std::ios::trunc);
+          dst << src.rdbuf();
+          controller_param_file_copies_.push_back(name);
+          path = name;
+        }
+        arguments.push_back("--params-file");
+        arguments.push_back(path);
       }
       allocator.deallocate(param_files, allocator.state);
     }

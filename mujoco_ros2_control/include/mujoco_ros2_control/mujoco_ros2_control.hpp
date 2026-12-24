@@ -155,6 +155,8 @@ private:
   std::string gt_frame_suffix_;
   std::vector<std::string> gt_body_frames_;
   std::vector<int> gt_body_ids_;
+  // Copies of launch parameter files whose path the controller manager would drop (see init())
+  std::vector<std::string> controller_param_file_copies_;
   int gt_odom_body_id_{-1};
   std::string gt_odom_child_frame_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr gt_odom_pub_;
