@@ -31,6 +31,7 @@
 
 #include "mujoco_ros2_control/mujoco_ros2_control.hpp"
 #include "mujoco_ros2_control/model_error.hpp"
+#include "rcl/arguments.h"
 #include "rcl/time.h"
 
 namespace
@@ -233,6 +234,32 @@ void MujocoRos2Control::init()
     // loop instead (update()). use_sim_time stays true, so the controllers it loads still get
     // use_sim_time:=true. They also inherit these arguments, so update() overrides their clocks too.
     cm_options.arguments({"--ros-args", "-r", "/clock:=/mujoco_ros2_control/unused_cm_clock"});
+  }
+  // Controllers get only the controller manager's node arguments, not the process's global ones. As
+  // ros2_control_node does with its argv, pass the launch parameter files on, so the controllers
+  // see the parameters launch sets for every node (robot_description, which mit_joint_controller
+  // reads as a parameter).
+  {
+    auto arguments = cm_options.arguments();
+    if (arguments.empty()) arguments.push_back("--ros-args");
+    rcl_arguments_t *global_arguments =
+      &node_->get_node_base_interface()->get_context()->get_rcl_context()->global_arguments;
+    char **param_files = nullptr;
+    const int param_file_count = rcl_arguments_get_param_files_count(global_arguments);
+    if (param_file_count > 0 &&
+        rcl_arguments_get_param_files(global_arguments, rcl_get_default_allocator(), &param_files) ==
+          RCL_RET_OK)
+    {
+      const auto allocator = rcl_get_default_allocator();
+      for (int i = 0; i < param_file_count; ++i)
+      {
+        arguments.push_back("--params-file");
+        arguments.push_back(param_files[i]);
+        allocator.deallocate(param_files[i], allocator.state);
+      }
+      allocator.deallocate(param_files, allocator.state);
+    }
+    cm_options.arguments(arguments);
   }
   controller_manager_ = std::make_shared<controller_manager::ControllerManager>(
     std::move(resource_manager), cm_executor_, "controller_manager", node_->get_namespace(), cm_options);
