@@ -44,6 +44,10 @@
       written for a real Livox consumes it unchanged. The state interfaces describe
       the latest completed frame. Every param below is optional; the values shown
       are the Livox Mid-360 defaults unless noted.
+
+      The viewer_* params shape only what the MuJoCo window draws (L: show or hide,
+      Shift+L: color by height, elevation, time or line); the published cloud is
+      unaffected.
     -->
     <sensor name="mid360_lidar">
       <state_interface name="frame_count"/>
@@ -70,6 +74,16 @@
       <param name="range_noise_stddev">0.0</param>     <!-- 0.02 is the Mid-360's spec -->
       <param name="filter_robot_hits">true</param>
       <param name="state_sectors">8</param>            <!-- default: 0 -->
+      <param name="lines">4</param>                    <!-- point i fired by line i % lines; mid360: 4, else 1 -->
+      <param name="viewer_max_points">2000</param>     <!-- cap per frame, after the crop and the voxel filter -->
+      <param name="viewer_voxel">0.0</param>           <!-- one return per voxel of this edge [m]; 0: off -->
+      <param name="viewer_point_radius">0.01</param>   <!-- [m] -->
+      <param name="viewer_crop_body"></param>          <!-- default: the robot's root body -->
+      <!-- xmin ymin zmin xmax ymax zmax per box, in the crop body's heading frame (its origin, its yaw, z up);
+           default: none, every return is drawn -->
+      <param name="viewer_crop_boxes">-5 -5 -2 5 5 2</param>
+      <param name="viewer_robot_hits">false</param>    <!-- draw returns from the robot itself -->
+      <param name="viewer_height_range"></param>       <!-- "min max" world z the height colors span; default: auto -->
     </sensor>
   </ros2_control>
 </robot>

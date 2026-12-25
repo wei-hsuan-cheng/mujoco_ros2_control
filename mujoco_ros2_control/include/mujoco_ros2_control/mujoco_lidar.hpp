@@ -28,9 +28,11 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include "mujoco/mujoco.h"
+#include "mujoco_ros2_control/viewer_overlay.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 
@@ -69,6 +71,24 @@ struct LidarConfig
   int qos_depth{5};
   float intensity{100.0F};
   int state_sectors{0};
+  // Laser lines firing in turn: pattern point i is fired by line i % lines, written to the
+  // point's line field as livox_ros_driver2 does (the Mid-360 fires 4 at once, interleaved).
+  int lines{1};
+
+  // Viewer overlay: the latest frame drawn as small spheres in the MuJoCo window. It only
+  // shapes the picture; the published cloud is unaffected.
+  int viewer_max_points{2000};       // cap per frame, after the crop and the voxel filter
+  double viewer_voxel{0.0};          // keep one return per voxel of this edge [m]; 0: no voxel filter
+  double viewer_point_radius{0.01};  // [m]
+  // Returns outside every box are not drawn. Boxes are (xmin ymin zmin xmax ymax zmax) in the
+  // heading frame of viewer_crop_body: at its origin, yawed with it, z up, as a robot-centric
+  // elevation map is. Empty: no crop.
+  std::string viewer_crop_body;
+  std::vector<double> viewer_crop_boxes;
+  bool viewer_robot_hits{false};  // draw returns from the robot itself
+  // World-z range the height colors span; min == max: the frame's 2-98 % height span, smoothed.
+  double viewer_height_min{0.0};
+  double viewer_height_max{0.0};
 };
 
 // Scanning 3D lidar driven by a recorded scan pattern (e.g. the Livox Mid-360's
@@ -110,6 +130,12 @@ public:
   bool init(const mjModel *mujoco_model, std::string &error);
   void update(const mjModel *mujoco_model, mjData *mujoco_data);
 
+  // Draws the latest completed frame into the viewer's scene. Same thread as update(): the
+  // frame buffers are not locked.
+  void add_viewer_geoms(
+    const mjModel *mujoco_model, const mjData *mujoco_data, mjvScene *scene,
+    const ViewerOverlay &overlay);
+
   State &state() { return state_; }
   const LidarConfig &config() const { return config_; }
 
@@ -118,6 +144,8 @@ private:
   void cast_until(const mjModel *mujoco_model, mjData *mujoco_data, size_t due, double now);
   void finish_frame();
   void publish_loop();
+  void select_viewer_points(const mjModel *mujoco_model, const mjData *mujoco_data);
+  void color_viewer_points(ViewerOverlay::LidarColor color);
 
   LidarConfig config_;
   State state_;
@@ -151,6 +179,38 @@ private:
 
   std::mt19937 rng_;
   std::normal_distribution<double> noise_{0.0, 1.0};
+
+  // Viewer overlay. Returns are kept for it only once a viewer has asked (headless: never).
+  struct ViewerPoint
+  {
+    float pos[3];     // world [m]
+    float elevation;  // of the ray, in the sensor frame [rad]
+    float time;       // firing time within the frame, 0 to 1
+    uint8_t line;
+    bool robot;       // the robot's own geometry
+  };
+  struct DrawnPoint
+  {
+    mjtNum pos[3];
+    float rgba[4];
+  };
+  bool viewer_used_{false};
+  std::vector<ViewerPoint> viewer_frame_;   // the frame being cast
+  std::vector<ViewerPoint> viewer_latest_;  // the latest completed frame
+  uint64_t viewer_frame_id_{0};
+  uint64_t viewer_drawn_frame_{0};          // frame viewer_selected_ was chosen from
+  int viewer_drawn_color_{-1};
+  std::vector<uint32_t> viewer_selected_;   // indices into viewer_latest_
+  std::vector<DrawnPoint> viewer_drawn_;
+  std::unordered_set<uint64_t> viewer_voxels_;
+  std::vector<float> viewer_heights_;
+  float viewer_zlo_{0.0F};
+  float viewer_zhi_{0.0F};
+  bool viewer_zrange_set_{false};
+  bool viewer_full_warned_{false};
+  int crop_body_id_{-1};
+  float elevation_min_{0.0F};
+  float elevation_max_{0.0F};
 
   // Hand-off to the publisher thread. Three buffers, all reserved to a full frame,
   // are rotated by swap so the simulation thread never allocates.

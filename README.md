@@ -117,6 +117,23 @@ steps (masses, CoM, inertias, frictions and delays; the derived constants are re
 start-up phase can run on the nominal plant.
 
 
+### Lidar Returns in the Viewer
+
+A lidar sensor (`mujoco_ros2_control_demos/urdf/test_lidar.xacro.urdf`) also draws its latest frame in the MuJoCo window as small spheres, as robot learning papers show a scan in Isaac or MuJoCo: only what its `viewer_*` params select (crop boxes in a body's heading frame, one return per voxel, a cap), so the picture shows what a controller uses without hiding the scene.
+The published cloud is unaffected, and a headless simulation does no viewer work.
+
+| Key | Action |
+| --- | --- |
+| `L` | show or hide the returns |
+| `Shift+L` | color them by world height (turbo, the frame's 2-98 % span), the ray's elevation in the sensor (which part of the scan), its firing time in the frame, or its laser line |
+| `T` | camera follows the robot (`viewer_camera.mode`) |
+| `C` | next fixed camera |
+| `F` | body frames |
+| `Backspace` | reset the simulation |
+
+The node parameters `viewer_overlay.lidar_points` (default true) and `viewer_overlay.lidar_color` (`height`, `elevation`, `time` or `line`) set what the window starts with.
+
+
 ## Docker
 
 A basic containerized workflow is provided to test this package in isolation.

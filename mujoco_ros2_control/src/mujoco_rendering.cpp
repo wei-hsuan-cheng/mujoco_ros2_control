@@ -128,7 +128,8 @@ void MujocoRendering::init(mjModel *mujoco_model, mjData *mujoco_data)
   mjv_cam_.distance = (mj_model_->stat.extent > 1e-9) ? (2.0 * mj_model_->stat.extent) : 5.0;
 
   // create scene and context
-  mjv_makeScene(mj_model_, &mjv_scn_, 2000);
+  // 2000 geoms for the model, the rest for what the simulated systems draw (lidar returns).
+  mjv_makeScene(mj_model_, &mjv_scn_, 12000);
   mjr_makeContext(mj_model_, &mjr_con_, mjFONTSCALE_150);
 
   // install GLFW mouse and keyboard callbacks
@@ -228,6 +229,24 @@ void MujocoRendering::configure_camera_from_ros_params(const rclcpp::Node::Share
   }
 }
 
+void MujocoRendering::configure_overlay_from_ros_params(const rclcpp::Node::SharedPtr &node)
+{
+  if (!node) return;
+  if (!node->has_parameter("viewer_overlay.lidar_points")) {
+    node->declare_parameter<bool>("viewer_overlay.lidar_points", overlay_.lidar_points);
+  }
+  if (!node->has_parameter("viewer_overlay.lidar_color")) {
+    node->declare_parameter<std::string>("viewer_overlay.lidar_color", to_string(overlay_.lidar_color));
+  }
+  overlay_.lidar_points = node->get_parameter("viewer_overlay.lidar_points").as_bool();
+  const auto color = node->get_parameter("viewer_overlay.lidar_color").as_string();
+  if (!parse_lidar_color(color, overlay_.lidar_color)) {
+    RCLCPP_WARN(
+      node->get_logger(), "viewer_overlay.lidar_color '%s' is not height, elevation, time or line; using %s",
+      color.c_str(), to_string(overlay_.lidar_color));
+  }
+}
+
 bool MujocoRendering::is_close_flag_raised() { return glfwWindowShouldClose(window_); }
 
 void MujocoRendering::update()
@@ -242,6 +261,7 @@ void MujocoRendering::update()
 
   // update scene and render
   mjv_updateScene(mj_model_, mj_data_, &mjv_opt_, NULL, &mjv_cam_, mjCAT_ALL, &mjv_scn_);
+  if (scene_callback_) scene_callback_(&mjv_scn_, overlay_);
   mjr_render(viewport, &mjv_scn_, &mjr_con_);
 
   // swap OpenGL buffers (blocking call due to v-sync)
@@ -286,7 +306,7 @@ void MujocoRendering::scroll_callback(GLFWwindow *window, double xoffset, double
 }
 
 void MujocoRendering::keyboard_callback_impl(
-  GLFWwindow * /* window */, int key, int /* scancode */, int act, int /* mods */)
+  GLFWwindow * /* window */, int key, int /* scancode */, int act, int mods)
 {
   // backspace: reset simulation
   if (act == GLFW_PRESS && key == GLFW_KEY_BACKSPACE)
@@ -304,6 +324,20 @@ void MujocoRendering::keyboard_callback_impl(
   // 'T' key: toggle a camera that follows the robot's centre of mass
   if (act == GLFW_PRESS && key == GLFW_KEY_T) {
     set_tracking(mjv_cam_.type != mjCAMERA_TRACKING);
+  }
+
+  // 'L' key: show or hide the lidar returns; Shift+L: next coloring (height, elevation, time, line)
+  if (act == GLFW_PRESS && key == GLFW_KEY_L) {
+    if (mods & GLFW_MOD_SHIFT) {
+      overlay_.lidar_color = static_cast<ViewerOverlay::LidarColor>(
+        (static_cast<int>(overlay_.lidar_color) + 1) % ViewerOverlay::kLidarColorCount);
+      overlay_.lidar_points = true;
+    } else {
+      overlay_.lidar_points = !overlay_.lidar_points;
+    }
+    RCLCPP_INFO(
+      rclcpp::get_logger("mujoco_rendering"), "lidar points %s, colored by %s",
+      overlay_.lidar_points ? "shown" : "hidden", to_string(overlay_.lidar_color));
   }
 
   // 'C' key: Set camera (cyclic)

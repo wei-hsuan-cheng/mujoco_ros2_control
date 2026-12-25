@@ -25,6 +25,7 @@
 #include <cctype>
 #include <limits>
 #include <memory>
+#include <sstream>
 
 #include "ament_index_cpp/get_package_share_directory.hpp"
 
@@ -60,6 +61,26 @@ bool has_sensor_param(
   const hardware_interface::ComponentInfo &sensor, const std::string &param_name)
 {
   return sensor.parameters.find(param_name) != sensor.parameters.end();
+}
+
+// Numbers separated by spaces or commas, optionally in brackets: "1 2 3", "[1, 2, 3]".
+bool parse_numbers(std::string text, std::vector<double> &out)
+{
+  for (auto &c : text)
+  {
+    if (c == ',' || c == '[' || c == ']')
+    {
+      c = ' ';
+    }
+  }
+  std::istringstream stream(text);
+  out.clear();
+  double value = 0.0;
+  while (stream >> value)
+  {
+    out.push_back(value);
+  }
+  return stream.eof();
 }
 
 std::string lower_copy(std::string value)
@@ -718,6 +739,14 @@ void MujocoSystem::register_joints(
   }
 }
 
+void MujocoSystem::add_viewer_geoms(mjvScene *scene, const ViewerOverlay &overlay)
+{
+  for (auto &lidar : lidars_)
+  {
+    lidar->add_viewer_geoms(mj_model_, mj_data_, scene, overlay);
+  }
+}
+
 bool MujocoSystem::register_lidar(const hardware_interface::ComponentInfo &sensor)
 {
   const auto fail = [this, &sensor](const std::string &why)
@@ -736,13 +765,14 @@ bool MujocoSystem::register_lidar(const hardware_interface::ComponentInfo &senso
   config.topic = param("topic", sensor.name + "/points");
 
   // An explicit file wins; otherwise a named pattern shipped with this package.
+  std::string pattern;
   if (has_sensor_param(sensor, PARAM_LIDAR_SCAN_PATTERN_FILE))
   {
     config.pattern_file = sensor.parameters.at(PARAM_LIDAR_SCAN_PATTERN_FILE);
   }
   else
   {
-    const std::string pattern = param(PARAM_LIDAR_SCAN_PATTERN, "mid360");
+    pattern = param(PARAM_LIDAR_SCAN_PATTERN, "mid360");
     try
     {
       config.pattern_file = ament_index_cpp::get_package_share_directory("mujoco_ros2_control") +
@@ -766,17 +796,47 @@ bool MujocoSystem::register_lidar(const hardware_interface::ComponentInfo &senso
     config.intensity = std::stof(param("intensity", "100.0"));
     config.state_sectors = std::stoi(param("state_sectors", "0"));
     config.qos_depth = std::stoi(param("qos_depth", "5"));
+    // The Mid-360 pattern fires its 4 lasers together, interleaved point by point.
+    config.lines = std::stoi(param("lines", pattern == "mid360" ? "4" : "1"));
+    config.viewer_max_points = std::stoi(param("viewer_max_points", "2000"));
+    config.viewer_voxel = std::stod(param("viewer_voxel", "0.0"));
+    config.viewer_point_radius = std::stod(param("viewer_point_radius", "0.01"));
   }
   catch (const std::exception &)
   {
     return fail("a numeric parameter could not be parsed");
   }
-  const std::string filter = lower_copy(param("filter_robot_hits", "true"));
-  if (filter != "true" && filter != "false" && filter != "1" && filter != "0")
+  config.viewer_crop_body = param("viewer_crop_body", "");
+  if (!parse_numbers(param("viewer_crop_boxes", ""), config.viewer_crop_boxes))
   {
-    return fail("filter_robot_hits must be true or false, got '" + filter + "'");
+    return fail("viewer_crop_boxes must be numbers, 6 per box (xmin ymin zmin xmax ymax zmax)");
   }
-  config.filter_robot_hits = (filter == "true" || filter == "1");
+  std::vector<double> height_range;
+  if (!parse_numbers(param("viewer_height_range", ""), height_range) ||
+      (!height_range.empty() && height_range.size() != 2))
+  {
+    return fail("viewer_height_range must be two numbers (min max)");
+  }
+  if (height_range.size() == 2)
+  {
+    config.viewer_height_min = height_range[0];
+    config.viewer_height_max = height_range[1];
+  }
+  const auto parse_bool = [&](const std::string &key, const std::string &fallback, bool &out)
+  {
+    const std::string value = lower_copy(param(key, fallback));
+    if (value != "true" && value != "false" && value != "1" && value != "0")
+    {
+      return fail(key + " must be true or false, got '" + value + "'");
+    }
+    out = (value == "true" || value == "1");
+    return true;
+  };
+  if (!parse_bool("filter_robot_hits", "true", config.filter_robot_hits) ||
+      !parse_bool("viewer_robot_hits", "false", config.viewer_robot_hits))
+  {
+    return false;
+  }
 
   auto lidar = std::make_unique<MujocoLidar>(config);
   std::string error;

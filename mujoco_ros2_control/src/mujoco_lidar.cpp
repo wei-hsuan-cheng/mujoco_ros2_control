@@ -158,6 +158,21 @@ bool is_new_min(double current, double candidate)
 {
   return std::isnan(current) || candidate < current;
 }
+
+// Turbo colormap (Mikhailov 2019, polynomial fit) at t in [0, 1], clamped.
+void turbo(double t, float rgb[3])
+{
+  t = std::min(1.0, std::max(0.0, t));
+  const double r =
+    0.13572138 + t * (4.61539260 + t * (-42.66032258 + t * (132.13108234 + t * (-152.94239396 + t * 59.28637943))));
+  const double g =
+    0.09140261 + t * (2.19418839 + t * (4.84296658 + t * (-14.18503333 + t * (4.27729857 + t * 2.82956604))));
+  const double b =
+    0.10667330 + t * (12.64194608 + t * (-60.58204836 + t * (110.36276771 + t * (-89.90310912 + t * 27.34824973))));
+  rgb[0] = static_cast<float>(std::min(1.0, std::max(0.0, r)));
+  rgb[1] = static_cast<float>(std::min(1.0, std::max(0.0, g)));
+  rgb[2] = static_cast<float>(std::min(1.0, std::max(0.0, b)));
+}
 }  // namespace
 
 MujocoLidar::MujocoLidar(const LidarConfig &config) : config_(config), rng_(config.seed) {}
@@ -198,6 +213,30 @@ bool MujocoLidar::init(const mjModel *mujoco_model, std::string &error)
     error = "state_sectors and range_noise_stddev must not be negative";
     return false;
   }
+  if (config_.lines < 1 || config_.lines > 255)
+  {
+    error = "lines must be in 1..255";
+    return false;
+  }
+  if (config_.viewer_max_points < 0 || !(config_.viewer_voxel >= 0.0) || !(config_.viewer_point_radius > 0.0))
+  {
+    error = "viewer_max_points and viewer_voxel must not be negative, viewer_point_radius must be positive";
+    return false;
+  }
+  const auto &boxes = config_.viewer_crop_boxes;
+  if (boxes.size() % 6 != 0)
+  {
+    error = "viewer_crop_boxes must hold 6 numbers per box (xmin ymin zmin xmax ymax zmax)";
+    return false;
+  }
+  for (size_t b = 0; b < boxes.size(); b += 6)
+  {
+    if (!(boxes[b] <= boxes[b + 3] && boxes[b + 1] <= boxes[b + 4] && boxes[b + 2] <= boxes[b + 5]))
+    {
+      error = "viewer_crop_boxes: box " + std::to_string(b / 6) + " has a min above its max";
+      return false;
+    }
+  }
 
   site_id_ = mj_name2id(mujoco_model, mjOBJ_SITE, config_.site_name.c_str());
   if (site_id_ == -1)
@@ -210,10 +249,28 @@ bool MujocoLidar::init(const mjModel *mujoco_model, std::string &error)
   // it from the inside at a few centimetres). That body is excluded from the cast.
   mount_body_id_ = mujoco_model->site_bodyid[site_id_];
   robot_root_id_ = mujoco_model->body_rootid[mount_body_id_];
+  if (!boxes.empty())
+  {
+    // Default: the robot's root body, whose heading a robot-centric map follows.
+    crop_body_id_ = config_.viewer_crop_body.empty()
+                      ? robot_root_id_
+                      : mj_name2id(mujoco_model, mjOBJ_BODY, config_.viewer_crop_body.c_str());
+    if (crop_body_id_ == -1)
+    {
+      error = "no MuJoCo body named '" + config_.viewer_crop_body + "' (viewer_crop_body)";
+      return false;
+    }
+  }
 
   if (!load_npy_pattern(config_.pattern_file, pattern_, pattern_size_, error))
   {
     return false;
+  }
+  elevation_min_ = elevation_max_ = pattern_[1];
+  for (size_t i = 0; i < pattern_size_; ++i)
+  {
+    elevation_min_ = std::min(elevation_min_, pattern_[2 * i + 1]);
+    elevation_max_ = std::max(elevation_max_, pattern_[2 * i + 1]);
   }
 
   frame_period_ = 1.0 / config_.frame_rate;
@@ -256,6 +313,7 @@ void MujocoLidar::begin_frame(double start_time)
   frame_start_ = start_time;
   cast_count_ = 0;
   frame_points_.clear();
+  viewer_frame_.clear();
   frame_min_range_ = std::numeric_limits<double>::quiet_NaN();
   std::fill(
     frame_sector_min_.begin(), frame_sector_min_.end(), std::numeric_limits<double>::quiet_NaN());
@@ -323,6 +381,7 @@ void MujocoLidar::cast_until(
 
   const double stamp_ns = now * 1e9;
   const double sector_scale = static_cast<double>(config_.state_sectors) / kTwoPi;
+  const double inv_points = 1.0 / static_cast<double>(config_.points_per_frame);
   for (size_t k = 0; k < count; ++k)
   {
     const int geom = geom_id_[k];
@@ -332,8 +391,8 @@ void MujocoLidar::cast_until(
     }
     // A ray that hits the robot itself is still blocked by it - the occlusion is
     // real - but the return is dropped, as a real sensor's self-filter would.
-    if (config_.filter_robot_hits &&
-        mujoco_model->body_rootid[mujoco_model->geom_bodyid[geom]] == robot_root_id_)
+    const bool robot = mujoco_model->body_rootid[mujoco_model->geom_bodyid[geom]] == robot_root_id_;
+    if (config_.filter_robot_hits && robot)
     {
       continue;
     }
@@ -347,6 +406,7 @@ void MujocoLidar::cast_until(
       continue;
     }
 
+    const size_t idx = (pattern_cursor_ + k) % pattern_size_;
     const mjtNum *local = local_dirs_.data() + 3 * k;
     LidarPoint point;
     point.x = static_cast<float>(local[0] * range);
@@ -354,9 +414,24 @@ void MujocoLidar::cast_until(
     point.z = static_cast<float>(local[2] * range);
     point.intensity = config_.intensity;
     point.tag = 0;
-    point.line = 0;
+    point.line = static_cast<uint8_t>(idx % static_cast<size_t>(config_.lines));
     point.timestamp = stamp_ns;
     frame_points_.push_back(point);
+
+    if (viewer_used_)
+    {
+      const mjtNum *dir = world_dirs_.data() + 3 * k;
+      ViewerPoint shown;
+      for (int i = 0; i < 3; ++i)
+      {
+        shown.pos[i] = static_cast<float>(origin[i] + range * dir[i]);
+      }
+      shown.elevation = pattern_[2 * idx + 1];
+      shown.time = static_cast<float>(static_cast<double>(cast_count_ + k) * inv_points);
+      shown.line = point.line;
+      shown.robot = robot;
+      viewer_frame_.push_back(shown);
+    }
 
     if (is_new_min(frame_min_range_, range))
     {
@@ -364,7 +439,6 @@ void MujocoLidar::cast_until(
     }
     if (config_.state_sectors > 0)
     {
-      const size_t idx = (pattern_cursor_ + k) % pattern_size_;
       double azimuth = std::fmod(static_cast<double>(pattern_[2 * idx]), kTwoPi);
       if (azimuth < 0.0)
       {
@@ -390,6 +464,11 @@ void MujocoLidar::finish_frame()
   state_.num_points = static_cast<double>(frame_points_.size());
   state_.min_range = frame_min_range_;
   std::copy(frame_sector_min_.begin(), frame_sector_min_.end(), state_.sector_min_range.begin());
+  if (viewer_used_)
+  {
+    std::swap(viewer_frame_, viewer_latest_);
+    ++viewer_frame_id_;
+  }
 
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -402,6 +481,206 @@ void MujocoLidar::finish_frame()
     has_pending_ = true;
   }
   cv_.notify_one();
+}
+
+void MujocoLidar::add_viewer_geoms(
+  const mjModel *mujoco_model, const mjData *mujoco_data, mjvScene *scene, const ViewerOverlay &overlay)
+{
+  if (!viewer_used_)
+  {
+    viewer_used_ = true;
+    viewer_frame_.reserve(static_cast<size_t>(config_.points_per_frame));
+    viewer_latest_.reserve(static_cast<size_t>(config_.points_per_frame));
+  }
+  if (!overlay.lidar_points)
+  {
+    return;
+  }
+  // Selected once per frame (10 Hz), not per rendered frame (60 Hz).
+  if (viewer_drawn_frame_ != viewer_frame_id_)
+  {
+    select_viewer_points(mujoco_model, mujoco_data);
+    viewer_drawn_frame_ = viewer_frame_id_;
+    viewer_drawn_color_ = -1;
+  }
+  const int color = static_cast<int>(overlay.lidar_color);
+  if (viewer_drawn_color_ != color)
+  {
+    color_viewer_points(overlay.lidar_color);
+    viewer_drawn_color_ = color;
+  }
+
+  const mjtNum size[3] = {config_.viewer_point_radius, 0.0, 0.0};
+  for (const auto &point : viewer_drawn_)
+  {
+    if (scene->ngeom >= scene->maxgeom)
+    {
+      if (!viewer_full_warned_ && node_)
+      {
+        RCLCPP_WARN(
+          node_->get_logger(), "lidar '%s': the viewer scene is full (%d geoms); lower viewer_max_points",
+          config_.name.c_str(), scene->maxgeom);
+        viewer_full_warned_ = true;
+      }
+      return;
+    }
+    mjvGeom *geom = scene->geoms + scene->ngeom++;
+    mjv_initGeom(geom, mjGEOM_SPHERE, size, point.pos, nullptr, point.rgba);
+    geom->category = mjCAT_DECOR;
+    geom->emission = 0.4F;  // the color reads the same on the lit and the shaded side
+    geom->specular = 0.0F;
+    geom->shininess = 0.0F;
+    geom->reflectance = 0.0F;
+  }
+}
+
+void MujocoLidar::select_viewer_points(const mjModel * /* mujoco_model */, const mjData *mujoco_data)
+{
+  viewer_selected_.clear();
+  viewer_voxels_.clear();
+
+  const auto &boxes = config_.viewer_crop_boxes;
+  const bool crop = !boxes.empty();
+  double center[3] = {0.0, 0.0, 0.0};
+  double cos_yaw = 1.0;
+  double sin_yaw = 0.0;
+  if (crop)
+  {
+    const mjtNum *pos = mujoco_data->xpos + 3 * crop_body_id_;
+    const mjtNum *rot = mujoco_data->xmat + 9 * crop_body_id_;
+    std::copy(pos, pos + 3, center);
+    const double yaw = std::atan2(rot[3], rot[0]);
+    cos_yaw = std::cos(yaw);
+    sin_yaw = std::sin(yaw);
+  }
+  const double inv_voxel = config_.viewer_voxel > 0.0 ? 1.0 / config_.viewer_voxel : 0.0;
+  // 21 bits per axis: +-1M voxels, ample for what one scan reaches.
+  const auto cell = [inv_voxel](float v)
+  { return static_cast<uint64_t>(static_cast<int64_t>(std::floor(v * inv_voxel))) & 0x1FFFFFULL; };
+
+  for (size_t i = 0; i < viewer_latest_.size(); ++i)
+  {
+    const ViewerPoint &point = viewer_latest_[i];
+    if (point.robot && !config_.viewer_robot_hits)
+    {
+      continue;
+    }
+    if (crop)
+    {
+      const double dx = point.pos[0] - center[0];
+      const double dy = point.pos[1] - center[1];
+      const double dz = point.pos[2] - center[2];
+      const double x = cos_yaw * dx + sin_yaw * dy;
+      const double y = -sin_yaw * dx + cos_yaw * dy;
+      bool inside = false;
+      for (size_t b = 0; b < boxes.size() && !inside; b += 6)
+      {
+        inside = x >= boxes[b] && y >= boxes[b + 1] && dz >= boxes[b + 2] && x <= boxes[b + 3] &&
+                 y <= boxes[b + 4] && dz <= boxes[b + 5];
+      }
+      if (!inside)
+      {
+        continue;
+      }
+    }
+    if (inv_voxel > 0.0)
+    {
+      const uint64_t key = cell(point.pos[0]) | (cell(point.pos[1]) << 21) | (cell(point.pos[2]) << 42);
+      if (!viewer_voxels_.insert(key).second)
+      {
+        continue;
+      }
+    }
+    viewer_selected_.push_back(static_cast<uint32_t>(i));
+  }
+
+  // Over the cap: an even stride through the firing order keeps the coverage.
+  const size_t cap = static_cast<size_t>(config_.viewer_max_points);
+  if (viewer_selected_.size() > cap)
+  {
+    const double step = static_cast<double>(viewer_selected_.size()) / static_cast<double>(cap);
+    for (size_t j = 0; j < cap; ++j)
+    {
+      viewer_selected_[j] = viewer_selected_[static_cast<size_t>(static_cast<double>(j) * step)];
+    }
+    viewer_selected_.resize(cap);
+  }
+
+  // Height colors: a fixed range, or the frame's 2-98 % span smoothed over frames, so a stray
+  // return neither squeezes the colors nor makes them flicker.
+  if (config_.viewer_height_max > config_.viewer_height_min)
+  {
+    viewer_zlo_ = static_cast<float>(config_.viewer_height_min);
+    viewer_zhi_ = static_cast<float>(config_.viewer_height_max);
+  }
+  else if (!viewer_selected_.empty())
+  {
+    viewer_heights_.clear();
+    for (const uint32_t i : viewer_selected_)
+    {
+      viewer_heights_.push_back(viewer_latest_[i].pos[2]);
+    }
+    const auto quantile = [this](double q)
+    {
+      const auto k = static_cast<std::ptrdiff_t>(q * static_cast<double>(viewer_heights_.size() - 1));
+      std::nth_element(viewer_heights_.begin(), viewer_heights_.begin() + k, viewer_heights_.end());
+      return viewer_heights_[static_cast<size_t>(k)];
+    };
+    float lo = quantile(0.02);
+    float hi = quantile(0.98);
+    if (hi - lo < 0.1F)
+    {
+      const float mid = 0.5F * (lo + hi);
+      lo = mid - 0.05F;
+      hi = mid + 0.05F;
+    }
+    if (!viewer_zrange_set_)
+    {
+      viewer_zlo_ = lo;
+      viewer_zhi_ = hi;
+      viewer_zrange_set_ = true;
+    }
+    else
+    {
+      viewer_zlo_ += 0.2F * (lo - viewer_zlo_);
+      viewer_zhi_ += 0.2F * (hi - viewer_zhi_);
+    }
+  }
+}
+
+void MujocoLidar::color_viewer_points(ViewerOverlay::LidarColor color)
+{
+  static const float kLineColors[4][3] = {
+    {0.95F, 0.33F, 0.25F}, {0.30F, 0.78F, 0.35F}, {0.25F, 0.52F, 0.97F}, {0.97F, 0.80F, 0.20F}};
+  const double elevation_span = std::max(1e-6, static_cast<double>(elevation_max_ - elevation_min_));
+  const double height_span = std::max(1e-6, static_cast<double>(viewer_zhi_ - viewer_zlo_));
+
+  viewer_drawn_.resize(viewer_selected_.size());
+  for (size_t j = 0; j < viewer_selected_.size(); ++j)
+  {
+    const ViewerPoint &point = viewer_latest_[viewer_selected_[j]];
+    DrawnPoint &drawn = viewer_drawn_[j];
+    for (int i = 0; i < 3; ++i)
+    {
+      drawn.pos[i] = point.pos[i];
+    }
+    switch (color)
+    {
+      case ViewerOverlay::LidarColor::kHeight:
+        turbo((point.pos[2] - viewer_zlo_) / height_span, drawn.rgba);
+        break;
+      case ViewerOverlay::LidarColor::kElevation:
+        turbo((point.elevation - elevation_min_) / elevation_span, drawn.rgba);
+        break;
+      case ViewerOverlay::LidarColor::kTime:
+        turbo(point.time, drawn.rgba);
+        break;
+      case ViewerOverlay::LidarColor::kLine:
+        std::copy(kLineColors[point.line % 4], kLineColors[point.line % 4] + 3, drawn.rgba);
+        break;
+    }
+    drawn.rgba[3] = 1.0F;
+  }
 }
 
 void MujocoLidar::publish_loop()

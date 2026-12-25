@@ -254,6 +254,10 @@ int main(int argc, const char **argv)
     auto rendering = mujoco_ros2_control::MujocoRendering::get_instance();
     rendering->init(mujoco_model, mujoco_data);
     rendering->configure_camera_from_ros_params(node);
+    rendering->configure_overlay_from_ros_params(node);
+    rendering->set_scene_callback(
+      [&mujoco_control](mjvScene *scene, const mujoco_ros2_control::ViewerOverlay &overlay)
+      { mujoco_control.add_viewer_geoms(scene, overlay); });
     RCLCPP_INFO_STREAM(node->get_logger(), "Mujoco rendering has been successfully initialized !");
 
     auto cameras = std::make_unique<mujoco_ros2_control::MujocoCameras>(node);

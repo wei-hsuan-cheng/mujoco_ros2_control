@@ -420,6 +420,14 @@ void MujocoRos2Control::set_delays(double sensing, double actuation)
   }
 }
 
+void MujocoRos2Control::add_viewer_geoms(mjvScene *scene, const ViewerOverlay &overlay)
+{
+  for (auto *system : sim_systems_)
+  {
+    system->add_viewer_geoms(scene, overlay);
+  }
+}
+
 void MujocoRos2Control::init_publish_rate()
 {
   if (!node_->has_parameter("mujoco_publish_rate"))

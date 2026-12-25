@@ -62,6 +62,7 @@ public:
 
   void post_step() override;
   void set_delays(double sensing, double actuation) override;
+  void add_viewer_geoms(mjvScene *scene, const ViewerOverlay &overlay) override;
 
   struct JointState
   {

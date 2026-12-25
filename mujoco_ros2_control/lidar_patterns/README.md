@@ -12,7 +12,12 @@ param, or point `scan_pattern_file` at your own.
 | `mid360.npy` | Livox Mid-360 | 800,000 | 0 to 2π | −0.126 to +0.910 rad (−7.2° to +52.2°) |
 
 At the Mid-360's 200,000 points/s, 800,000 points is a 4 s cycle before the
-pattern repeats.
+pattern repeats. Its elevation span matches the Mid-360's specified field of view
+(360° × −7° to +52°). The Mid-360 fires its four lasers together: the pattern is
+interleaved point by point (consecutive groups of four, about 3° apart in
+elevation), so with the sensor's `lines` param at 4 (its default for `mid360`)
+point `i` reports `line = i % 4`, as livox_ros_driver2 numbers a Mid-360's
+points.
 
 ## Provenance
 

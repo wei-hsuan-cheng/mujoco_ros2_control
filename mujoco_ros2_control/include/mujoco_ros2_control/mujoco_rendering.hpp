@@ -21,11 +21,13 @@
 #ifndef MUJOCO_ROS2_CONTROL__MUJOCO_RENDERING_HPP_
 #define MUJOCO_ROS2_CONTROL__MUJOCO_RENDERING_HPP_
 
+#include <functional>
 #include <string>
 #include <vector>
 
 #include "GLFW/glfw3.h"
 #include "mujoco/mujoco.h"
+#include "mujoco_ros2_control/viewer_overlay.hpp"
 #include "rclcpp/rclcpp.hpp"
 
 #include "rclcpp/node.hpp"
@@ -42,6 +44,12 @@ public:
   static MujocoRendering *get_instance();
   void init(mjModel *mujoco_model, mjData *mujoco_data);
   void configure_camera_from_ros_params(const rclcpp::Node::SharedPtr &node);
+  // viewer_overlay.lidar_points (bool) and viewer_overlay.lidar_color (height | elevation | time | line):
+  // what the viewer starts with; L and Shift+L switch them.
+  void configure_overlay_from_ros_params(const rclcpp::Node::SharedPtr &node);
+  // Called after the scene is built from mjData, to add geoms of the simulated systems' own.
+  using SceneCallback = std::function<void(mjvScene *, const ViewerOverlay &)>;
+  void set_scene_callback(SceneCallback callback) { scene_callback_ = std::move(callback); }
   bool is_close_flag_raised();
   void update();
   void close();
@@ -77,6 +85,9 @@ private:
   mjvOption mjv_opt_;
   mjvScene mjv_scn_;
   mjrContext mjr_con_;
+
+  ViewerOverlay overlay_;
+  SceneCallback scene_callback_;
 
   bool button_left_;
   bool button_middle_;

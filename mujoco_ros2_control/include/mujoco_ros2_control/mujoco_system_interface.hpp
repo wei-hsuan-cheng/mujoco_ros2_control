@@ -23,6 +23,7 @@
 
 #include "hardware_interface/system_interface.hpp"
 #include "mujoco/mujoco.h"
+#include "mujoco_ros2_control/viewer_overlay.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "urdf/model.h"
 
@@ -46,6 +47,10 @@ public:
   /// Plant-side delays for robustness studies (model_error.hpp): what read() reports is `sensing` seconds old and the
   /// commands write() applies are `actuation` seconds old. Zero (the default) is the undelayed simulator.
   virtual void set_delays(double /* sensing */, double /* actuation */) {}
+
+  /// Adds geoms of the system's own (e.g. lidar returns) to the viewer's scene after mjv_updateScene, on the thread
+  /// that steps the simulation. `overlay` is what the viewer's keys have switched on.
+  virtual void add_viewer_geoms(mjvScene * /* scene */, const ViewerOverlay & /* overlay */) {}
 
 protected:
 };

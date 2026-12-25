@@ -55,6 +55,8 @@ public:
   void update_controller_manager();
   // Plant-side sensing and actuation delays of every simulated system [s] (model_error.hpp).
   void set_delays(double sensing, double actuation);
+  // Every simulated system's own viewer geoms (e.g. lidar returns), added to the viewer's scene.
+  void add_viewer_geoms(mjvScene *scene, const ViewerOverlay &overlay);
 
 private:
   struct PendingExternalWrench
