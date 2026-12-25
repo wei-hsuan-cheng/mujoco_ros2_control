@@ -2,9 +2,12 @@
   <!--
     Standalone 3D lidar demo: a Livox Mid-360 on a mast in a walled room.
 
-    The sensor's housing geom encloses the "mid360" site, the same situation as on
-    the Unitree G1 where the Mid-360 origin sits inside the torso mesh. The mount
-    body is excluded from the ray cast, so the housing does not blank the scan.
+    The housing is Livox's CAD (../meshes/mid360, in the user manual's point cloud
+    frame: the origin 47 mm above the bottom face, +x away from the M12 connector, z
+    through the dome). It encloses the "mid360" site at that origin, the same
+    situation as on the Unitree G1 where the Mid-360 origin sits inside the torso
+    mesh. The mount body is excluded from the ray cast, so the housing does not
+    blank the scan.
     The rolling ball and the pendulum are there to show the cloud updating live.
   -->
   <option timestep="0.002" gravity="0 0 -9.81"/>
@@ -14,8 +17,10 @@
   <visual>
     <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
     <rgba haze="0.15 0.25 0.35 1"/>
-    <global azimuth="120" elevation="-20" offwidth="1280" offheight="720"/>
+    <global azimuth="120" elevation="-40" offwidth="1280" offheight="720"/>
   </visual>
+  <!-- the viewer opens looking over the near walls into the room -->
+  <statistic center="0.5 0 0.6" extent="4.5"/>
 
   <asset>
     <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0"
@@ -25,6 +30,16 @@
              width="300" height="300"/>
     <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="5 5"
               reflectance="0.2"/>
+    <!-- Livox Mid-360: one mesh per finish (housing, the band under the dome, the
+         dome, the M12 connector), visual only -->
+    <mesh name="mid360_housing" file="../meshes/mid360/housing.stl" inertia="shell"/>
+    <mesh name="mid360_ring" file="../meshes/mid360/ring.stl" inertia="shell"/>
+    <mesh name="mid360_window" file="../meshes/mid360/window.stl" inertia="shell"/>
+    <mesh name="mid360_connector" file="../meshes/mid360/connector.stl" inertia="shell"/>
+    <material name="mid360_housing" rgba=".17 .18 .19 1" specular=".3"/>
+    <material name="mid360_ring" rgba=".40 .41 .43 1" specular=".5"/>
+    <material name="mid360_window" rgba=".03 .03 .05 1" specular=".8" shininess=".8"/>
+    <material name="mid360_connector" rgba=".70 .71 .73 1" specular=".6"/>
   </asset>
 
   <worldbody>
@@ -51,9 +66,16 @@
 
     <!-- the sensor mast -->
     <body name="lidar_mast" pos="0 0 0">
-      <geom name="mast_pole" type="cylinder" fromto="0 0 0 0 0 .95" size=".03" rgba=".3 .3 .3 1"/>
+      <geom name="mast_pole" type="cylinder" fromto="0 0 0 0 0 .953" size=".03" rgba=".3 .3 .3 1"/>
       <body name="lidar_link" pos="0 0 1.0">
-        <geom name="mid360_housing" type="cylinder" size=".05 .03" rgba=".15 .15 .15 1"/>
+        <geom name="mid360_housing" type="mesh" mesh="mid360_housing" material="mid360_housing"
+              contype="0" conaffinity="0"/>
+        <geom name="mid360_ring" type="mesh" mesh="mid360_ring" material="mid360_ring"
+              contype="0" conaffinity="0"/>
+        <geom name="mid360_window" type="mesh" mesh="mid360_window" material="mid360_window"
+              contype="0" conaffinity="0"/>
+        <geom name="mid360_connector" type="mesh" mesh="mid360_connector" material="mid360_connector"
+              contype="0" conaffinity="0"/>
         <site name="mid360" pos="0 0 0" size=".01"/>
       </body>
     </body>

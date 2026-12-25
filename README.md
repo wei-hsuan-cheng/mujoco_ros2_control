@@ -121,6 +121,7 @@ start-up phase can run on the nominal plant.
 
 A lidar sensor (`mujoco_ros2_control_demos/urdf/test_lidar.xacro.urdf`) also draws its latest frame in the MuJoCo window as small spheres, as robot learning papers show a scan in Isaac or MuJoCo: only what its `viewer_*` params select (crop boxes in a body's heading frame, one return per voxel, a cap), so the picture shows what a controller uses without hiding the scene.
 The published cloud is unaffected, and a headless simulation does no viewer work.
+The demo's Mid-360 (`ros2 launch mujoco_ros2_control_demos lidar_example.launch.py`) is the real one: Livox's CAD housing (`mujoco_ros2_control_demos/meshes/mid360`) firing Livox's own scan pattern (`mujoco_ros2_control/lidar_patterns`).
 
 | Key | Action |
 | --- | --- |

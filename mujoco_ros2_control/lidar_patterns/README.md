@@ -25,3 +25,13 @@ points.
 [discoverse-dev/MuJoCo-LiDAR](https://github.com/discoverse-dev/MuJoCo-LiDAR)
 (`src/mujoco_lidar/scan_mode/mid360.npy`, commit `e6b879d`), MIT licensed —
 see `LICENSE-MuJoCo-LiDAR`.
+
+It is Livox's own Mid-360 scan pattern, the table Livox's Gazebo plugin fires:
+`scan_mode/mid360.csv` of
+[Livox-SDK/livox_laser_simulation](https://github.com/Livox-SDK/livox_laser_simulation)
+(commit `cf76414`), MIT licensed — see `LICENSE-livox_laser_simulation`. The CSV's
+rows are (index, azimuth, zenith) in degrees; `mid360.npy` holds them as
+(azimuth, 90° − zenith) in radians, float32, which is the direction the plugin
+casts (yaw = azimuth, pitch = zenith − 90°). All 800,000 rows agree with the CSV
+to 3e-5°. The CSV carries no timing: the firing rate is the sensor's
+`points_per_frame` × `frame_rate`, 200,000 points/s for the Mid-360.

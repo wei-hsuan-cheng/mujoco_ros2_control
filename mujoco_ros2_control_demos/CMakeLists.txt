@@ -32,6 +32,7 @@ install(DIRECTORY
   config
   urdf
   mujoco_models
+  meshes
   DESTINATION share/${PROJECT_NAME}/
 )
 
