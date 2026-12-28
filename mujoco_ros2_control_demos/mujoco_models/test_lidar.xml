@@ -1,6 +1,7 @@
 <mujoco model="test_lidar">
   <!--
-    Standalone 3D lidar demo: a Livox Mid-360 on a mast in a walled room.
+    Standalone 3D lidar demo: a Livox Mid-360 on a mast in a closed room
+    (6 x 5 m, 2.4 m to the ceiling).
 
     The housing is Livox's CAD (../meshes/mid360, in the user manual's point cloud
     frame: the origin 47 mm above the bottom face, +x away from the M12 connector, z
@@ -9,6 +10,8 @@
     mesh. The mount body is excluded from the ray cast, so the housing does not
     blank the scan.
     The rolling ball and the pendulum are there to show the cloud updating live.
+    The ceiling is in geom group 3: the lidar sees it (the ray cast takes every
+    group), the viewer hides it so that it looks into the room; key 3 shows it.
   -->
   <option timestep="0.002" gravity="0 0 -9.81"/>
 
@@ -17,10 +20,10 @@
   <visual>
     <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
     <rgba haze="0.15 0.25 0.35 1"/>
-    <global azimuth="120" elevation="-40" offwidth="1280" offheight="720"/>
+    <global azimuth="120" elevation="-60" offwidth="1280" offheight="720"/>
   </visual>
   <!-- the viewer opens looking over the near walls into the room -->
-  <statistic center="0.5 0 0.6" extent="4.5"/>
+  <statistic center="0 0 0.6" extent="4.5"/>
 
   <asset>
     <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0"
@@ -46,22 +49,24 @@
     <light pos="0 0 1.5" dir="0 0 -1" directional="true"/>
     <geom name="floor" type="plane" size="0 0 .05" material="groundplane"/>
 
-    <!-- room: 10 x 8 m, walls 2.5 m high -->
-    <geom name="wall_north" type="box" pos="0 4 1.25" size="5 .1 1.25" rgba=".6 .6 .7 1"/>
-    <geom name="wall_south" type="box" pos="0 -4 1.25" size="5 .1 1.25" rgba=".6 .6 .7 1"/>
-    <geom name="wall_east" type="box" pos="5 0 1.25" size=".1 4 1.25" rgba=".6 .6 .7 1"/>
-    <geom name="wall_west" type="box" pos="-5 0 1.25" size=".1 4 1.25" rgba=".6 .6 .7 1"/>
+    <!-- room: 6 x 5 m inside, 2.4 m to the ceiling -->
+    <geom name="wall_north" type="box" pos="0 2.6 1.2" size="3.2 .1 1.2" rgba=".6 .6 .7 1"/>
+    <geom name="wall_south" type="box" pos="0 -2.6 1.2" size="3.2 .1 1.2" rgba=".6 .6 .7 1"/>
+    <geom name="wall_east" type="box" pos="3.1 0 1.2" size=".1 2.5 1.2" rgba=".6 .6 .7 1"/>
+    <geom name="wall_west" type="box" pos="-3.1 0 1.2" size=".1 2.5 1.2" rgba=".6 .6 .7 1"/>
+    <geom name="ceiling" type="box" pos="0 0 2.45" size="3.2 2.7 .05" rgba=".7 .7 .75 1" group="3"/>
 
     <!-- static obstacles -->
-    <geom name="crate" type="box" pos="2 1 .4" size=".4 .4 .4" rgba=".8 .5 .3 1"/>
-    <geom name="pillar" type="cylinder" pos="-2 -1.5 1" size=".25 1" rgba=".4 .6 .8 1"/>
-    <geom name="dome" type="sphere" pos="-1.5 2 .5" size=".5" rgba=".5 .8 .5 1"/>
-    <!-- A V-shaped valley: the ball oscillates in it indefinitely under gravity,
-         so the cloud keeps changing. A static scene renders a correct but
-         visually frozen cloud, which is easy to mistake for a stalled display. -->
-    <geom name="valley_a" type="box" pos="1.7 -2 .45" euler="0 -.30 0" size="1.2 .7 .05"
+    <geom name="crate" type="box" pos="1.6 1.1 .4" size=".4 .4 .4" rgba=".8 .5 .3 1"/>
+    <geom name="pillar" type="cylinder" pos="-1.8 -1.4 1.2" size=".25 1.2" rgba=".4 .6 .8 1"/>
+    <geom name="dome" type="sphere" pos="-1.1 1.6 .5" size=".5" rgba=".5 .8 .5 1"/>
+    <!-- A shallow V-shaped valley (two plates at 1 deg; euler is in degrees): the
+         ball oscillates in it indefinitely under gravity, so the cloud keeps
+         changing. A static scene renders a correct but visually frozen cloud,
+         which is easy to mistake for a stalled display. -->
+    <geom name="valley_a" type="box" pos="0.700 -1.6 0.310" euler="0 1 0" size=".6 .5 .05"
           rgba=".7 .7 .4 1" friction=".02 .005 .0001"/>
-    <geom name="valley_b" type="box" pos="3.9 -2 .45" euler="0 .30 0" size="1.2 .7 .05"
+    <geom name="valley_b" type="box" pos="1.900 -1.6 0.310" euler="0 -1 0" size=".6 .5 .05"
           rgba=".7 .7 .4 1" friction=".02 .005 .0001"/>
 
     <!-- the sensor mast -->
@@ -81,11 +86,11 @@
     </body>
 
     <!-- moving things -->
-    <body name="ball" pos="1.2 -2 1.3">
+    <body name="ball" pos="0.5 -1.6 1.0">
       <freejoint/>
       <geom type="sphere" size=".15" rgba=".9 .2 .2 1" friction=".02 .005 .0001"/>
     </body>
-    <body name="pendulum_pivot" pos="-2.5 1 2.2">
+    <body name="pendulum_pivot" pos="-2.2 0.8 2.1">
       <joint name="pendulum" type="hinge" axis="1 0 0" damping="0"/>
       <geom type="capsule" fromto="0 0 0 0 1.21 -0.70" size=".08" rgba=".8 .8 .2 1"/>
     </body>
