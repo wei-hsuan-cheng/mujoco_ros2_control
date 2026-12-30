@@ -177,6 +177,8 @@ private:
   void set_initial_pose();
   //! Spawn height of the free joint, if the hardware sets initial_base_height.
   std::optional<double> initial_base_height_;
+  //! Spawn x and y of the free joint, if the hardware sets initial_base_x / initial_base_y.
+  std::optional<double> initial_base_x_, initial_base_y_;
   void update_body_state_data();
   void update_contact_wrench_data();
   bool register_contact_wrench(const hardware_interface::ComponentInfo &sensor);

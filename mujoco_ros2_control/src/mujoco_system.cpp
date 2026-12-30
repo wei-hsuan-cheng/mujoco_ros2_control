@@ -512,6 +512,16 @@ bool MujocoSystem::init_sim(
   {
     initial_base_height_ = std::stod(base_height_it->second);
   }
+  // Optional spawn position along the floor, so a run can start part way along a course.
+  for (const auto &[name, value] : {std::pair{"initial_base_x", &initial_base_x_},
+                                    std::pair{"initial_base_y", &initial_base_y_}})
+  {
+    const auto it = hardware_info.hardware_parameters.find(name);
+    if (it != hardware_info.hardware_parameters.end() && !it->second.empty())
+    {
+      *value = std::stod(it->second);
+    }
+  }
 
   register_joints(urdf_model, hardware_info);
   register_sensors(urdf_model, hardware_info);
@@ -1307,16 +1317,25 @@ void MujocoSystem::set_initial_pose()
   {
     mj_data_->qpos[joint_state.mj_pos_adr] = joint_state.position;
   }
-  if (initial_base_height_)
+  const std::optional<double> base_position[3] = {initial_base_x_, initial_base_y_, initial_base_height_};
+  for (int j = 0; j < mj_model_->njnt; ++j)
   {
-    for (int j = 0; j < mj_model_->njnt; ++j)
+    if (mj_model_->jnt_type[j] == mjJNT_FREE)
     {
-      if (mj_model_->jnt_type[j] == mjJNT_FREE)
+      for (int axis = 0; axis < 3; ++axis)
       {
-        mj_data_->qpos[mj_model_->jnt_qposadr[j] + 2] = *initial_base_height_;
-        RCLCPP_INFO(logger_, "Initial base height: %.4f m", *initial_base_height_);
-        break;
+        if (base_position[axis])
+        {
+          mj_data_->qpos[mj_model_->jnt_qposadr[j] + axis] = *base_position[axis];
+        }
       }
+      if (initial_base_x_ || initial_base_y_ || initial_base_height_)
+      {
+        RCLCPP_INFO(
+          logger_, "Initial base position: %.4f %.4f %.4f m", mj_data_->qpos[mj_model_->jnt_qposadr[j]],
+          mj_data_->qpos[mj_model_->jnt_qposadr[j] + 1], mj_data_->qpos[mj_model_->jnt_qposadr[j] + 2]);
+      }
+      break;
     }
   }
   mj_forward(mj_model_, mj_data_);
