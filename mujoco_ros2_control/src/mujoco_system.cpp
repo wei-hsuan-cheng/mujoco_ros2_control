@@ -293,6 +293,21 @@ hardware_interface::return_type MujocoSystem::write(
         gain(joint_state.pd_kp) * (joint_state.position_command - mj_data_->qpos[joint_state.mj_pos_adr]) +
         gain(joint_state.pd_kd) * (joint_state.velocity_command - mj_data_->qvel[joint_state.mj_vel_adr]) +
         joint_state.effort_command;
+      if (joint_state.pd_ka > 0.0)
+      {
+        // The velocity error's rate over this physics step, low-passed; the start-up writes (no step) only take
+        // the error, so the first step has no jump.
+        const double error = joint_state.velocity_command - mj_data_->qvel[joint_state.mj_vel_adr];
+        const double h = mj_model_->opt.timestep;
+        if (period.nanoseconds() > 0 && std::isfinite(joint_state.velocity_error_last) && std::isfinite(error))
+        {
+          const double a = std::exp(-2.0 * M_PI * joint_state.pd_ka_cutoff * h);
+          joint_state.velocity_error_rate =
+            a * joint_state.velocity_error_rate + (1.0 - a) * (error - joint_state.velocity_error_last) / h;
+        }
+        joint_state.velocity_error_last = error;
+        tau += joint_state.pd_ka * joint_state.velocity_error_rate;
+      }
       tau = std::isfinite(tau) ? tau : 0.0;
       if (use_actuator_effort_command_ && joint_state.mj_actuator_id >= 0)
       {
@@ -742,6 +757,24 @@ void MujocoSystem::register_joints(
       const auto kd_it = joint.parameters.find("effort_pd_kd");
       last_joint_state.pd_kp = kp_it != joint.parameters.end() ? std::stod(kp_it->second) : 0.0;
       last_joint_state.pd_kd = kd_it != joint.parameters.end() ? std::stod(kd_it->second) : 0.0;
+      const auto ka_it = joint.parameters.find("effort_pd_ka");
+      const auto cutoff_it = joint.parameters.find("effort_pd_ka_cutoff");
+      last_joint_state.pd_ka = ka_it != joint.parameters.end() ? std::stod(ka_it->second) : 0.0;
+      if (cutoff_it != joint.parameters.end())
+      {
+        last_joint_state.pd_ka_cutoff = std::stod(cutoff_it->second);
+      }
+      if (last_joint_state.pd_ka > 0.0)
+      {
+        if (!(last_joint_state.pd_ka_cutoff > 0.0))
+        {
+          RCLCPP_WARN_STREAM(logger_, "effort_pd_ka_cutoff of joint '" << joint.name
+                                                                       << "' must be positive; using 100 Hz.");
+          last_joint_state.pd_ka_cutoff = 100.0;
+        }
+        RCLCPP_INFO(logger_, "Joint '%s': effort_pd ka %.4g, velocity error rate low-passed at %.4g Hz",
+                    joint.name.c_str(), last_joint_state.pd_ka, last_joint_state.pd_ka_cutoff);
+      }
       last_joint_state.position_command = last_joint_state.position;
       last_joint_state.velocity_command = 0.0;
       last_joint_state.effort_command = 0.0;

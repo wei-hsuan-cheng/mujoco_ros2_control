@@ -107,6 +107,14 @@ public:
     bool is_effort_pd_enabled{false};
     double pd_kp{0.0};
     double pd_kd{0.0};
+    // effort_pd_ka (default 0: off): a third term, pd_ka * d/dt (qd_des - qd), the velocity error's rate over each
+    // physics step, low-passed (first order) at effort_pd_ka_cutoff [Hz] (default 100). It feeds the joint's
+    // acceleration back, so a load torque that starts to slow or speed the joint meets the servo before a velocity
+    // error builds up: the D term of a velocity PID in parallel with kd and kp.
+    double pd_ka{0.0};
+    double pd_ka_cutoff{100.0};
+    double velocity_error_last{std::numeric_limits<double>::quiet_NaN()};
+    double velocity_error_rate{0.0};
     joint_limits::JointLimits joint_limits;
     bool is_mimic{false};
     int mimicked_joint_index;
